@@ -5,10 +5,12 @@ import (
 	"os"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
 	"github.com/TeamMavericKX/gitissues/internal/issue"
 	"github.com/TeamMavericKX/gitissues/internal/store"
+	"github.com/TeamMavericKX/gitissues/internal/tui"
 )
 
 var (
@@ -102,10 +104,12 @@ required; --body, --labels, --assignees are optional.`,
 	},
 }
 
+var listTUI bool
+
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List issues on the org branch",
-	Long:  "Walks the working tree and prints every issue.toml with id, repo, title, and state.",
+	Long:  "Walks the working tree and prints every issue.toml with id, repo, title, and state. Pass --tui to launch the interactive browser (j/k to move, enter to open).",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		s, err := openStore()
 		if err != nil {
@@ -119,7 +123,7 @@ var listCmd = &cobra.Command{
 			fmt.Println("no issues yet — try `gitissues new`")
 			return nil
 		}
-		fmt.Printf("%-30s %-20s %-10s %s\n", "ID", "REPO", "STATE", "TITLE")
+		rows := make([]tui.Row, 0, len(issues))
 		for _, iss := range issues {
 			_, _, st, err := s.LoadIssue(iss.ID)
 			if err != nil {
@@ -128,9 +132,65 @@ var listCmd = &cobra.Command{
 			if st == "" {
 				st = issue.StateOpen
 			}
-			fmt.Printf("%-30s %-20s %-10s %s\n", iss.ID, iss.Repo, st, iss.Title)
+			rows = append(rows, tui.Row{
+				ID:     iss.ID,
+				Repo:   iss.Repo,
+				Title:  iss.Title,
+				State:  string(st),
+				Author: iss.Author,
+			})
 		}
-		return nil
+		if !listTUI {
+			fmt.Printf("%-30s %-20s %-10s %s\n", "ID", "REPO", "STATE", "TITLE")
+			for _, r := range rows {
+				fmt.Printf("%-30s %-20s %-10s %s\n", r.ID, r.Repo, r.State, r.Title)
+			}
+			return nil
+		}
+		// TUI: launch the list, and on enter render the detail in a
+		// second tea program. (Two programs, one per view, is the
+		// simplest way to keep the models self-contained.)
+		styles := tui.DefaultStyles()
+		for {
+			sel, err := tui.RunList(rows, func(id string) tea.Cmd { return tea.Quit })
+			if err != nil {
+				return err
+			}
+			if sel == "" {
+				return nil
+			}
+			// Find the matching row to seed the detail view.
+			var row tui.Row
+			for _, r := range rows {
+				if r.ID == sel {
+					row = r
+					break
+				}
+			}
+			load := func(id string) (string, []string, error) {
+				iss, comments, _, err := s.LoadIssue(id)
+				if err != nil {
+					return "", nil, err
+				}
+				bodies := make([]string, 0, len(comments))
+				for _, c := range comments {
+					bodies = append(bodies, fmt.Sprintf("%s @ %s\n%s", c.Author, c.CreatedAt.Format(time.RFC3339), c.Body))
+				}
+				return iss.Body, bodies, nil
+			}
+			dm := tui.NewDetail(row.ID, row.Title, row.State, row.Author, "", load, styles)
+			p := tea.NewProgram(dm)
+			final, err := p.Run()
+			if err != nil {
+				return err
+			}
+			if m, ok := final.(tui.DetailModel); ok {
+				if m.Back() {
+					continue
+				}
+				return nil
+			}
+		}
 	},
 }
 
@@ -247,6 +307,8 @@ func init() {
 	newCmd.Flags().String("id", "", "explicit issue id (default: <repo>-<unix-ts>)")
 	newCmd.Flags().StringSlice("labels", nil, "labels (comma-separated)")
 	newCmd.Flags().StringSlice("assignees", nil, "assignee logins (comma-separated)")
+
+	listCmd.Flags().BoolVar(&listTUI, "tui", false, "launch the interactive browser")
 
 	commentCmd.Flags().String("body", "", "comment body (required)")
 
