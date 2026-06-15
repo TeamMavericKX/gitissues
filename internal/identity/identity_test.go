@@ -182,3 +182,70 @@ func TestFingerprint_RawMatchesFormatted(t *testing.T) {
 		t.Errorf("FingerprintRaw should be 64 hex chars, got %d (%q)", len(FingerprintRaw(k)), FingerprintRaw(k))
 	}
 }
+
+func TestNew_DefaultsMembersDir(t *testing.T) {
+	// New with empty members dir should default to "_members".
+	r := New("", "")
+	if r.MembersDir != "_members" {
+		t.Errorf("MembersDir = %q, want _members", r.MembersDir)
+	}
+}
+
+func TestLoadMembers_BadKey(t *testing.T) {
+	// A .pub file with non-SSH content should produce a parse error.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "broken.pub"), []byte("not a real key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := New(dir, "")
+	if _, err := r.LoadMembers(); err == nil {
+		t.Fatal("LoadMembers with bad key: want error, got nil")
+	}
+}
+
+func TestLocalKey_ProbesDefaults(t *testing.T) {
+	// With SSHKeyPath empty, LocalKey probes ~/.ssh/ — redirect HOME
+	// to a temp dir and drop a fake id_ed25519.pub there.
+	dir := t.TempDir()
+	sshDir := filepath.Join(dir, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, line := makeKey(t, "defaultprobe@host")
+	if err := os.WriteFile(filepath.Join(sshDir, "id_ed25519.pub"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+
+	k, gotPath, err := LocalKey("")
+	if err != nil {
+		t.Fatalf("LocalKey: %v", err)
+	}
+	wantPath := filepath.Join(sshDir, "id_ed25519.pub")
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+	if k == nil {
+		t.Error("key is nil")
+	}
+}
+
+func TestLocalKey_NoMatch(t *testing.T) {
+	// HOME points to an empty dir, so no candidate key exists.
+	t.Setenv("HOME", t.TempDir())
+	if _, _, err := LocalKey(""); err == nil {
+		t.Fatal("LocalKey with empty ~/.ssh/: want error, got nil")
+	}
+}
+
+func TestLocalKey_BadParse(t *testing.T) {
+	// File exists but is not a valid authorized_keys line.
+	dir := t.TempDir()
+	p := filepath.Join(dir, "bad.pub")
+	if err := os.WriteFile(p, []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LocalKey(p); err == nil {
+		t.Fatal("LocalKey with garbage: want error, got nil")
+	}
+}

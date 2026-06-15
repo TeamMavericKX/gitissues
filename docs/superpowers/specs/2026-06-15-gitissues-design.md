@@ -26,7 +26,7 @@ A **git-native** issue tracker that lives entirely in git, signed by SSH keys, r
 A **single meta-repo** holds the org's issue branch:
 
 - Meta-repo: `TeamMavericKX/.gitissues` (private)
-- Org branch: `refs/issues/org`
+- Org branch: `refs/heads/issues-org` (short form: `issues-org`)
 - Layout on that branch:
   ```
   _config.toml
@@ -44,7 +44,7 @@ A **single meta-repo** holds the org's issue branch:
 - SSH Ed25519 keys only
 - Public keys stored at `_members/<login>.pub` (filename = GH login)
 - `gitissues whoami` reads `~/.ssh/id_ed25519.pub`, matches against `_members/`, returns login
-- Every commit on `refs/issues/org` MUST be signed with a member's key
+- Every commit on `refs/heads/issues-org` MUST be signed with a member's key
 - `gitissues verify` walks the commit chain, fails on any unsigned / non-member commit
 
 ### 4.3 Components
@@ -85,7 +85,7 @@ gitissues (Go binary, single static file)
 | `gitissues sync` | Fetch all mirrors, fast-forward if linear, verify sigs |
 | `gitissues mirror add <remote>` | Add a remote to the org branch's fetch list |
 | `gitissues whoami` | Print resolved login |
-| `gitissues verify` | Walk `refs/issues/org`, check every commit sig |
+| `gitissues verify` | Walk `refs/heads/issues-org`, check every commit sig |
 
 ### 4.5 Sync Model
 
